@@ -63,6 +63,19 @@ def migrated_network(config):
     return expected
 
 
+def verify_model(before, after):
+    """Accept only known append-only analysis migrations, preserving all old values."""
+    assert after['saved'], 'Analysis parameters not persisted'
+    for key in ['schema', 'model', 'revision']:
+        assert after[key] == before[key], f'Analysis {key} changed during OTA'
+    defaults = json.loads((Path(__file__).resolve().parents[1] / 'docs/analysis-defaults.json').read_text())['parameters']
+    parameters = before['parameters']
+    assert len(parameters) in (30, 32, len(defaults)), 'Unknown analysis configuration shape'
+    assert set(parameters) == set(list(defaults)[:len(parameters)]), 'Unknown analysis parameter set'
+    expected = {**defaults, **parameters}
+    assert after['parameters'] == expected, 'Analysis parameters changed beyond known appended defaults'
+
+
 def deploy(url, binary, session_file=None):
     data = Path(binary).read_bytes()
     version, identity = image_identity(data)
@@ -138,14 +151,14 @@ def deploy(url, binary, session_file=None):
         for sensor in ['sensor1', 'sensor2']:
             assert after[sensor]['calibration'] == before[sensor]['calibration'], 'Calibration changed'
         assert after['firmware'] == 'solo-'+version
+        if 'lcd_language' in info:
+            assert actual_info.get('lcd_language') == info['lcd_language'], 'LCD language changed during OTA'
         matching_integrity=info.get('integrity') and actual_info.get('integrity')==info['integrity']
         if not matching_integrity:
             after_session=authenticate(url,actual_info,session_file) if actual_info.get('auth_required') else ''
             if model_before is not None:
                 model_after=read_json(url+'/api/analysis',after_session)
-                assert model_after['saved'], 'Analysis parameters not persisted'
-                for key in ['schema','model','revision','parameters']:
-                    assert model_after[key]==model_before[key], f'Analysis {key} changed during OTA'
+                verify_model(model_before, model_after)
             if network_before is not None:
                 network_after=read_json(url+'/api/network',after_session)
                 expected=migrated_network(network_before) if network_after['schema']==2 else network_before

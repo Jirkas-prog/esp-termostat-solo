@@ -20,6 +20,7 @@ static const Entity entities[]={
     {"faults","Chybová maska","faults",nullptr,nullptr,false,true},
     {"uptime","Doba běhu","uptime_s","s","duration",false,true},
     {"stove","Provozní stav kamen","analysis.stove_state",nullptr,nullptr},
+    {"refuel","Potřeba přiložení","analysis.refuel_message",nullptr,nullptr},
     {"thermal","Vývoj teploty vody","analysis.thermal_state",nullptr,nullptr},
     {"circulation","Odhad cirkulace","analysis.circulation",nullptr,nullptr},
     {"relative","Relativní tepelný výkon odhad","analysis.relative_output_pct","%",nullptr},

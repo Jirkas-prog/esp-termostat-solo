@@ -13,7 +13,11 @@ cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /utf-8 /I"$root\co
 if errorlevel 1 exit /b 1
 "$out\core.exe"
 if errorlevel 1 exit /b 1
-cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /utf-8 /I"$root\common" "$root\tests\lcd_tests.cpp" "$root\common\lcd.cpp" /Fo"$out\\" /Fe"$out\lcd.exe"
+cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /utf-8 /I"$root\tests" /I"$root\firmware\main" "$root\tests\language_store_tests.cpp" /Fo"$out\\" /Fe"$out\language_store.exe"
+if errorlevel 1 exit /b 1
+"$out\language_store.exe"
+if errorlevel 1 exit /b 1
+cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS /EHsc /std:c++17 /utf-8 /I"$root\common" /I"$root\firmware\main" "$root\tests\lcd_tests.cpp" "$root\common\lcd.cpp" /Fo"$out\\" /Fe"$out\lcd.exe"
 if errorlevel 1 exit /b 1
 "$out\lcd.exe" "$out"
 if errorlevel 1 exit /b 1

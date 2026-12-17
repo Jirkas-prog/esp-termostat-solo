@@ -15,15 +15,13 @@ static AnalysisResult run(ThermalAnalysis &model,const AnalysisConfig &cfg) {
 }
 static void stove_phase_tests() {
     AnalysisConfig cfg; cfg.smooth_s=10; cfg.trend_s=60;
-    ThermalAnalysis normal; AnalysisResult r; bool waterCooled=false,waterWarmed=false;
+    ThermalAnalysis normal; AnalysisResult r;
     // The reported 52.1/46.4 and 52.3/46.6 belong to one heating phase.
     for(uint32_t t=0;t<=1800000;t+=1000) {
         float wave=.3f*std::sin(t/45000.f);
         r=sample(normal,cfg,t,52.2f+wave,46.5f+.1f*std::sin(t/60000.f));
         if(t>=60000) CHECK(r.stove==StovePhase::Heating);
-        waterCooled|=!strcmp(r.thermal,"cooling"); waterWarmed|=!strcmp(r.thermal,"warming");
     }
-    CHECK(waterCooled && waterWarmed);
     // A gradual drop alone is still normal heating if the temperature lift remains.
     ThermalAnalysis decliningWater;
     for(uint32_t t=0;t<=1800000;t+=1000) {
@@ -81,7 +79,11 @@ static void transition_tests() {
         }
         if(t>=320000) CHECK(std::isnan(r.mixing_minimum));
     }
-    CHECK(seen && forecast && !strcmp(r.thermal,"warming"));
+    CHECK(seen && forecast);
+    // The raw rate can recover immediately; the user-facing direction waits.
+    for(uint32_t t=431000;t<=800000;t+=1000)
+        r=sample(model,cfg,t,40.1f+(t-430000)/100000.f,35.85f+(t-430000)/100000.f);
+    CHECK(!strcmp(r.thermal,"warming"));
     ThermalAnalysis contradicted;
     for(uint32_t t=0;t<=180000;t+=1000) {
         float seconds=t/1000.f;
@@ -96,9 +98,9 @@ static void transition_tests() {
     r=sample(contradicted,cfg,184000,50,30);
     CHECK(!strcmp(r.quality,"warming_up") && std::isnan(r.mixing_minimum));
     // Loss of a probe and a configuration change must discard the peak/forecast.
-    r=sample(model,cfg,431000,45,35,false); CHECK(std::isnan(r.mixing_minimum));
-    r=sample(model,cfg,432000,45,35); CHECK(!strcmp(r.quality,"warming_up"));
-    ++cfg.revision; r=sample(model,cfg,433000,45,35); CHECK(!strcmp(r.quality,"warming_up"));
+    r=sample(model,cfg,801000,45,35,false); CHECK(std::isnan(r.mixing_minimum));
+    r=sample(model,cfg,802000,45,35); CHECK(!strcmp(r.quality,"warming_up"));
+    ++cfg.revision; r=sample(model,cfg,803000,45,35); CHECK(!strcmp(r.quality,"warming_up"));
     // Other pump stages still identify the signature but have no fitted forecast.
     cfg.pump_stage=3; ++cfg.revision; ThermalAnalysis other;
     bool otherSeen=false;
@@ -122,13 +124,128 @@ static void transition_tests() {
     const float rates[]={.2f,.1f,.02f,-.2f,-.1f,-.02f};
     const char *expected[]={"warming","warming","steady","cooling","cooling","steady"};
     for(unsigned phase=0;phase<6;++phase) {
-        for(unsigned sec=0;sec<180;++sec) { out+=rates[phase]/60; r=sample(hysteresis,cfg,now,out,40); now+=1000; }
+        for(unsigned sec=0;sec<420;++sec) { out+=rates[phase]/60; r=sample(hysteresis,cfg,now,out,40); now+=1000; }
         CHECK(!strcmp(r.thermal,expected[phase]));
     }
     // A high inlet keeps warning priority even during a sharp redistribution.
     r=sample(hysteresis,cfg,now,55,90); CHECK(!strcmp(r.advice,"check_heat_removal"));
 }
+static void confirmed_trend_tests() {
+    AnalysisConfig cfg; cfg.smooth_s=10; cfg.trend_s=60;
+    ThermalAnalysis model; AnalysisResult r;
+    // DS18B20-sized oscillations around a stationary temperature cannot alternate labels.
+    for(uint32_t t=0;t<=900000;t+=1000) {
+        float wave=.12f*std::sin(t/10000.f);
+        r=sample(model,cfg,t,50+wave,40);
+        if(t<240000) CHECK(!strcmp(r.thermal,"unknown"));
+        else CHECK(!strcmp(r.thermal,"steady"));
+    }
+    // Established increase survives a 20 s reversal, then follows sustained cooling.
+    float out=50; uint32_t now=901000;
+    for(unsigned sec=0;sec<600;++sec,now+=1000) { out+=.3f/60; r=sample(model,cfg,now,out,40); }
+    CHECK(!strcmp(r.thermal,"warming"));
+    for(unsigned sec=0;sec<20;++sec,now+=1000) {
+        out-=.5f/60; r=sample(model,cfg,now,out,40); CHECK(!strcmp(r.thermal,"warming"));
+    }
+    for(unsigned sec=0;sec<300;++sec,now+=1000) {
+        out+=.3f/60; r=sample(model,cfg,now,out,40); CHECK(!strcmp(r.thermal,"warming"));
+    }
+    const uint32_t reverseAt=now; uint32_t changedAt=0;
+    for(unsigned sec=0;sec<600;++sec,now+=1000) {
+        out-=.5f/60; r=sample(model,cfg,now,out,40);
+        if(!strcmp(r.thermal,"cooling") && !changedAt) changedAt=now;
+        if(sec<60) CHECK(strcmp(r.thermal,"cooling"));
+    }
+    CHECK(changedAt && age(changedAt,reverseAt)>=60000 && age(changedAt,reverseAt)<360000);
+    CHECK(!strcmp(r.thermal,"cooling"));
+    // Sensor loss immediately clears the trend; no retained direction after recovery.
+    r=sample(model,cfg,now,out,40,false); CHECK(!strcmp(r.thermal,"unknown") && !strcmp(r.quality,"invalid_data"));
+    r=sample(model,cfg,now+1000,out,40); CHECK(!strcmp(r.thermal,"unknown"));
+    // Alerts are not delayed by the longer label window or its confirmation.
+    r=sample(model,cfg,now+2000,90,40); CHECK(!strcmp(r.advice,"check_heat_removal"));
+    ThermalAnalysis rapid;
+    for(uint32_t t=0;t<=90000;t+=1000) r=sample(rapid,cfg,t,40+t/15000.f,30);
+    CHECK(!strcmp(r.advice,"check_rising_temperature") && !strcmp(r.thermal,"unknown"));
+    // millis wrap must not defeat the confirmation timer.
+    ThermalAnalysis wrapped; const uint32_t origin=UINT32_MAX-210000;
+    for(uint32_t t=0;t<=600000;t+=1000) r=sample(wrapped,cfg,origin+t,40+t/120000.f,30);
+    CHECK(!strcmp(r.thermal,"warming") && r.thermal_rate>.4f);
+}
+static void analysis_storage_tests() {
+    // Exact v1 layout: header, 124-byte config prefix, CRC. No startup rewrite.
+    unsigned char legacy[136]{}; uint32_t magic=0x414e4c31,format=1,checksum;
+    AnalysisConfig original; original.revision=19; original.ambient_c=23.4f; original.smooth_s=10; original.trend_s=60;
+    std::memcpy(legacy,&magic,4); std::memcpy(legacy+4,&format,4); std::memcpy(legacy+8,&original,124);
+    checksum=crc32(legacy,132); std::memcpy(legacy+132,&checksum,4);
+    AnalysisConfig decoded; CHECK(decode_analysis(legacy,sizeof(legacy),decoded));
+    CHECK(!memcmp(&decoded,&original,124) && decoded.thermal_trend_s==180 && decoded.thermal_hold_s==60);
+    for(size_t i=0;i<sizeof(legacy);++i) {
+        legacy[i]^=1; auto unchanged=decoded;
+        CHECK(!decode_analysis(legacy,sizeof(legacy),decoded)); CHECK(!memcmp(&decoded,&unchanged,sizeof(decoded))); legacy[i]^=1;
+    }
+    CHECK(!decode_analysis(nullptr,0,decoded)); CHECK(!decode_analysis(legacy,sizeof(legacy)-1,decoded));
+    decoded.thermal_trend_s=240; decoded.thermal_hold_s=90;
+    AnalysisStored current; current.config=decoded; seal(current); AnalysisConfig roundtrip;
+    CHECK(decode_analysis(&current,sizeof(current),roundtrip) && !memcmp(&decoded,&roundtrip,sizeof(decoded)));
+    current.format=4; seal(current); CHECK(!decode_analysis(&current,sizeof(current),roundtrip));
+    unsigned char v2[144]{}; format=2;
+    std::memcpy(v2,&magic,4); std::memcpy(v2+4,&format,4); std::memcpy(v2+8,&decoded,132);
+    checksum=crc32(v2,140); std::memcpy(v2+140,&checksum,4);
+    CHECK(decode_analysis(v2,sizeof(v2),roundtrip));
+    CHECK(!memcmp(&roundtrip,&decoded,132) && roundtrip.refuel_enabled==0 && roundtrip.refuel_urgent_c==33);
+    for(size_t i=0;i<sizeof(v2);++i) {
+        v2[i]^=1; CHECK(!decode_analysis(v2,sizeof(v2),roundtrip)); v2[i]^=1;
+    }
+}
+static void refuel_tests() {
+    AnalysisConfig c; c.smooth_s=10; c.trend_s=60; c.refuel_enabled=1;
+    ThermalAnalysis m; AnalysisResult r; uint32_t t=0;
+    // Cold water / first warm-up cannot masquerade as spent fuel.
+    for(;t<=1800000;t+=1000) {
+        r=sample(m,c,t,32,30); CHECK(r.refuel!=RefuelState::Refuel && r.refuel!=RefuelState::LastChance);
+    }
+    // Observe a complete established heating period, then the annotated kind of cooling.
+    for(unsigned i=0;i<1200;++i,t+=1000) r=sample(m,c,t,52.2f+.1f*std::sin(i/30.f),46.5f);
+    CHECK(r.refuel_cycle_seen && r.refuel==RefuelState::None);
+    bool ordinary=false,urgent=false; float out=52.2f,in=46.5f;
+    for(unsigned i=0;i<7200;++i,t+=1000) {
+        out=52.2f-20.2f*i/7200; in=46.5f-16.2f*i/7200;
+        r=sample(m,c,t,out,in);
+        ordinary|=r.refuel==RefuelState::Refuel; urgent|=r.refuel==RefuelState::LastChance;
+        if(r.refuel==RefuelState::LastChance) CHECK(ordinary);
+    }
+    CHECK(ordinary && urgent && r.refuel==RefuelState::LastChance);
+    // No blinking on threshold noise, and a bad probe immediately removes the claim.
+    for(unsigned i=0;i<30;++i,t+=1000) { r=sample(m,c,t,out+.1f*std::sin(float(i)),in); CHECK(r.refuel==RefuelState::LastChance); }
+    for(unsigned i=0;i<3;++i,t+=1000) { r=sample(m,c,t,out,in,false); CHECK(r.refuel==RefuelState::Unknown); }
+    for(unsigned i=0;i<119;++i,t+=1000) { r=sample(m,c,t,out,in); CHECK(r.refuel==RefuelState::Unknown); }
+    for(unsigned i=0;i<5;++i,t+=1000) r=sample(m,c,t,out,in);
+    CHECK(r.refuel==RefuelState::LastChance);
+    // Sustained renewed heat clears the advisory; it does not assert actual refuelling.
+    for(unsigned i=0;i<600;++i,t+=1000) r=sample(m,c,t,out+i/60.f,in);
+    CHECK(r.refuel==RefuelState::None);
+    // A long gap or changed configuration must lose the old combustion-cycle context.
+    t+=31000; r=sample(m,c,t,32,30); CHECK(r.refuel==RefuelState::Unknown && !r.refuel_cycle_seen);
+    ++c.revision; r=sample(m,c,t+1000,32,30); CHECK(!r.refuel_cycle_seen);
+    c.refuel_enabled=0; r=sample(m,c,t+2000,32,30); CHECK(r.refuel==RefuelState::Disabled);
+    auto bad=c; bad.refuel_urgent_c=bad.refuel_ready_c; CHECK(!valid(bad));
+    bad=c; bad.refuel_history_s=bad.refuel_smooth_s-1; CHECK(!valid(bad));
+    // A pump-start pattern (outlet down, inlet up) is not dwindling combustion.
+    c.refuel_enabled=1; ThermalAnalysis pump;
+    for(t=0;t<1800000;t+=1000) r=sample(pump,c,t,55,30);
+    for(unsigned i=0;i<600;++i,t+=1000) {
+        r=sample(pump,c,t,55-i*.035f,30+i*.005f);
+        CHECK(r.refuel!=RefuelState::Refuel && r.refuel!=RefuelState::LastChance);
+    }
+    // A restart at already-low temperatures never invents a previous hot cycle.
+    ThermalAnalysis low;
+    for(t=0;t<1800000;t+=1000) { r=sample(low,c,UINT32_MAX-200000+t,34-t/900000.f,32-t/900000.f); CHECK(!r.refuel_cycle_seen); }
+    CHECK(r.refuel==RefuelState::None);
+}
 int main() {
+    refuel_tests();
+    analysis_storage_tests();
+    confirmed_trend_tests();
     stove_phase_tests();
     transition_tests();
     AnalysisConfig cfg; CHECK(valid(cfg)); AnalysisStored stored; seal(stored); CHECK(valid(stored));

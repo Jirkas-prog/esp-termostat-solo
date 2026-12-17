@@ -1,4 +1,5 @@
 #include "app.h"
+#include "ui_language.h"
 #include "network_settings.h"
 #include "web_access.h"
 #include "mbedtls/sha256.h"
@@ -21,6 +22,8 @@ extern const char html_start[] asm("_binary_index_html_start");
 extern const char html_end[] asm("_binary_index_html_end");
 extern const char logo_start[] asm("_binary_logo_svg_start");
 extern const char logo_end[] asm("_binary_logo_svg_end");
+extern const char i18n_start[] asm("_binary_i18n_js_start");
+extern const char i18n_end[] asm("_binary_i18n_js_end");
 static char token[33];
 static esp_timer_handle_t restartTimer;
 static esp_timer_handle_t resumeTimer;
@@ -120,6 +123,12 @@ static cJSON *integrity() {
     return result;
 }
 static esp_err_t get(httpd_req_t *r) {
+    if(!strcmp(r->uri,"/i18n.js")) {
+        httpd_resp_set_type(r,"text/javascript; charset=utf-8");
+        httpd_resp_set_hdr(r,"Cache-Control","no-store");
+        httpd_resp_set_hdr(r,"X-Content-Type-Options","nosniff");
+        return httpd_resp_send(r,i18n_start,i18n_end-i18n_start-1);
+    }
     if(!allowed_host(r)) return reply(r,"403 Forbidden","{\"error\":\"Neplatna adresa zarizeni.\"}");
     if(!strcmp(r->uri,"/api/auth")) { char session[33]{}; session_token(r,session); return json_reply(r,web_access_status(session)); }
     if((!strcmp(r->uri,"/api/network") || !strcmp(r->uri,"/api/analysis")) && !authenticated(r)) return reply(r,"401 Unauthorized","{\"error\":\"Odemknete nastaveni PINem.\"}");
@@ -138,6 +147,7 @@ static esp_err_t get(httpd_req_t *r) {
         cJSON_AddBoolToObject(doc,"auth_required",true);
         cJSON_AddItemToObject(doc,"integrity",integrity());
         cJSON_AddNumberToObject(doc,"free_heap",esp_get_free_heap_size());
+        cJSON_AddStringToObject(doc,"lcd_language",language_code(ui_language()));
         auto ota=cJSON_AddObjectToObject(doc,"ota"); auto next=esp_ota_get_next_update_partition(nullptr);
         cJSON_AddBoolToObject(ota,"supported",next!=nullptr && otaReady.load());
         cJSON_AddNumberToObject(ota,"max_size",next?next->size:0);
@@ -251,6 +261,16 @@ static esp_err_t post(httpd_req_t *r) {
     if(prepared.load()) return reply(r,"409 Conflict","{\"error\":\"Prave je pripravena OTA aktualizace. Vyckejte na jeji dokonceni.\"}");
     cJSON *doc=body(r);
     if(!cJSON_IsObject(doc)) { cJSON_Delete(doc); return reply(r,"400 Bad Request","{\"error\":\"Neplatny nebo prilis dlouhy pozadavek.\"}"); }
+    if(!strcmp(r->uri,"/api/display-language")) {
+        const auto item=cJSON_GetObjectItemCaseSensitive(doc,"language");
+        UiLanguage next;
+        bool valid=cJSON_GetArraySize(doc)==1 && cJSON_IsString(item) && parse_ui_language(item->valuestring,next);
+        cJSON_Delete(doc);
+        if(!valid) return reply(r,"400 Bad Request","{\"error\":\"Invalid LCD language.\"}");
+        if(!set_ui_language(next)) return reply(r,"500 Internal Server Error","{\"error\":\"LCD language could not be saved.\"}");
+        auto result=cJSON_CreateObject(); cJSON_AddStringToObject(result,"language",language_code(ui_language()));
+        return json_reply(r,result);
+    }
     if(!strcmp(r->uri,"/api/hotspot-key")) {
         bool empty=cJSON_GetArraySize(doc)==0; cJSON_Delete(doc);
         if(!empty) return reply(r,"400 Bad Request","{\"error\":\"Ocekavan prazdny objekt.\"}");
@@ -322,11 +342,11 @@ bool web_start() {
     httpd_config_t cfg=HTTPD_DEFAULT_CONFIG(); cfg.stack_size=16384; cfg.task_priority=3; cfg.max_uri_handlers=22;
     cfg.max_open_sockets=6; cfg.lru_purge_enable=true; cfg.recv_wait_timeout=3; cfg.send_wait_timeout=3;
     httpd_handle_t server=nullptr; if(httpd_start(&server,&cfg)!=ESP_OK) return false;
-    for(const char *path:{"/","/logo.svg","/api/state","/api/info","/api/analysis","/api/network","/api/auth"}) {
+    for(const char *path:{"/","/logo.svg","/i18n.js","/api/state","/api/info","/api/analysis","/api/network","/api/auth"}) {
         httpd_uri_t uri{}; uri.uri=path; uri.method=HTTP_GET; uri.handler=get;
         if(httpd_register_uri_handler(server,&uri)!=ESP_OK) { httpd_stop(server); return false; }
     }
-    for(const char *path:{"/api/analysis","/api/settings","/api/hostname","/api/action","/api/update","/api/update/prepare","/api/network","/api/hotspot-key","/api/auth/login","/api/auth/display","/api/auth/activity","/api/auth/logout"}) {
+    for(const char *path:{"/api/display-language","/api/analysis","/api/settings","/api/hostname","/api/action","/api/update","/api/update/prepare","/api/network","/api/hotspot-key","/api/auth/login","/api/auth/display","/api/auth/activity","/api/auth/logout"}) {
         httpd_uri_t uri{}; uri.uri=path; uri.method=HTTP_POST; uri.handler=post;
         if(httpd_register_uri_handler(server,&uri)!=ESP_OK) { httpd_stop(server); return false; }
     }

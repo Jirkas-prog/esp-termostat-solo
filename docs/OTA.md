@@ -1,11 +1,11 @@
 # Aktualizace SOLO přes Wi-Fi
 
-Od 0.5.3 používej OTA, podle výslovného požadavku uživatele z 31. 10. 2026.
+Od 0.5.3 používej pro běžné aktualizace OTA.
 Výchozí adresa je `http://ter01.local`. Nahrává se samotná aplikace
 `esp_termostat_solo.bin`, nikoliv `factory.bin`, bootloader nebo tabulka oddílů.
 
 ```powershell
-python tools/ota.py releases/0.8.0/esp_termostat_solo.bin
+python tools/ota.py releases/0.8.8/esp_termostat_solo.bin
 ```
 
 Pro jiné jméno/IP přidej `--url http://192.0.2.58`. Skript používá standardní
@@ -103,8 +103,14 @@ Test zapisuje neplatná data do neaktivního slotu; vždy po něm následuje pla
 OTA, aby se obnovil platný rollback cíl:
 
 ```powershell
-python tests/ota_live.py releases/0.8.0/esp_termostat_solo.bin
-python tools/ota.py releases/0.8.0/esp_termostat_solo.bin
+python tests/ota_live.py releases/0.8.8/esp_termostat_solo.bin
+python tools/ota.py releases/0.8.8/esp_termostat_solo.bin
 python tools/check_sensors.py --sensor 1 --samples 10
 python tools/check_sensors.py --sensor 2 --samples 10
 ```
+
+## Jazyk a přechod z 0.8.5
+
+Jazyk LCD je v samostatném NVS namespace a aktualizace ho zachovává. Jazyk webu je uložený v prohlížeči. Nové analýze přibývají parametry; použijte skript z aktuální verze. Při změně otisku analýzy si po restartu vyžádá nové přihlášení a ověří každý původní parametr i přesné výchozí hodnoty přidaných parametrů. Stará webová stránka může tuto očekávanou změnu ohlásit jako rozdíl konfigurace.
+
+Tento zdrojový kanál neposkytuje podepsané binární vydání. SHA-256 ověřuje integritu, nikoli totožnost vydavatele. Testy `tools/test.ps1`, `tests/web.cjs`, `tests/ota_migration_tests.py` jsou offline; `tests/ota_live.py` naopak zapisuje do skutečného zařízení a nepatří do této simulace.

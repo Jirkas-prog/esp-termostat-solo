@@ -1,4 +1,5 @@
 #include "lcd.h"
+#include "lcd_font.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -10,10 +11,14 @@ using namespace solo;
 static uint16_t swap(uint16_t c) { return uint16_t(c<<8 | c>>8); }
 int main(int argc,char **argv) {
     CHECK(argc==2);
+    CHECK(lcd_text_width("VÝSTUP °C")==lcd_text_width("VYSTUP °C"));
+    CHECK(lcd_font::row(0x10d,0)!=lcd_font::row('c',0));
+    char comma[]="65.4",point[]="65.4";lcd_font::decimal(comma,true);lcd_font::decimal(point,false);
+    CHECK(std::string(comma)=="65,4" && std::string(point)=="65.4");
     const int readings[][2]={{5430,6540},{-6000,13000},{13000,-6000},{980,1020},{InvalidTemp,InvalidTemp}};
-    for(unsigned rotation:{0u,90u,180u,270u}) for(const auto &t:readings) {
+    for(UiLanguage lang:{UiLanguage::Czech,UiLanguage::English}) for(unsigned rotation:{0u,90u,180u,270u}) for(const auto &t:readings) {
         std::vector<uint16_t> data(240*135+2,0);data.front()=data.back()=0xa55a;
-        LcdCanvas c{data.data()+1,uint16_t(rotation)};
+        LcdCanvas c{data.data()+1,uint16_t(rotation),lang};
         Values v;v.inlet=int16_t(t[0]);v.outlet=int16_t(t[1]);
         if(t[0]!=InvalidTemp && t[1]!=InvalidTemp) v.difference=int16_t(t[1]-t[0]);
         c.temperatures(v);CHECK(data.front()==0xa55a && data.back()==0xa55a);
@@ -30,12 +35,12 @@ int main(int argc,char **argv) {
         }
         CHECK(main>0 && inlet>0 && delta>0);
         if(t[0]==5430) {
-            auto name=std::string(argv[1])+"/lcd-"+std::to_string(rotation)+".ppm";
+            auto name=std::string(argv[1])+"/lcd-"+std::string(language_code(lang))+"-"+std::to_string(rotation)+".ppm";
             FILE *f=std::fopen(name.c_str(),"wb");CHECK(f);
             std::fprintf(f,"P6\n240 135\n255\n");
             for(int i=0;i<240*135;++i) { uint16_t rgb=swap(c.pixels[i]); unsigned char p[]={static_cast<unsigned char>(((rgb>>11)&31)*255/31),static_cast<unsigned char>(((rgb>>5)&63)*255/63),static_cast<unsigned char>((rgb&31)*255/31)};CHECK(std::fwrite(p,1,3,f)==3); }
             std::fclose(f);
         }
     }
-    std::puts("PASS: actual LCD raster in all four rotations; outlet/inlet/delta regions; positive, negative, extreme and missing values; framebuffer bounds");
+    std::puts("PASS: actual Czech/English LCD raster in all four rotations; outlet/inlet/delta regions; positive, negative, extreme and missing values; framebuffer bounds");
 }

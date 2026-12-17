@@ -1,4 +1,5 @@
 #include "app.h"
+#include "ui_language.h"
 #include "board.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -15,6 +16,7 @@ static uint32_t migrationFailureRevision=0;
 bool storage_init(Stored &s) {
     nvsReady=nvs_flash_init()==ESP_OK;
     if(!nvsReady) { ESP_LOGE("storage","NVS unavailable; never erased automatically"); return false; }
+    load_ui_language();
     nvs_handle_t h;
     if(nvs_open("solo",NVS_READWRITE,&h)!=ESP_OK) return false;
     uint8_t bytes[sizeof(Stored)]; size_t size=sizeof(bytes);
@@ -135,7 +137,7 @@ static void temperature(cJSON *j,const char *key,int16_t t) {
 }
 char *snapshot_json(const State &s) {
     cJSON *j=cJSON_CreateObject(); if(!j) return nullptr;
-    cJSON_AddStringToObject(j,"firmware","solo-0.8.5");
+    cJSON_AddStringToObject(j,"firmware","solo-0.8.8");
     cJSON_AddNumberToObject(j,"sequence",s.sequence); cJSON_AddNumberToObject(j,"boot",s.boot);
     cJSON_AddNumberToObject(j,"uptime_s",s.uptime_ms/1000);
     temperature(j,"inlet",s.values.inlet); temperature(j,"outlet",s.values.outlet);

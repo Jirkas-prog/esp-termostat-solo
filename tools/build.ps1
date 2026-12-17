@@ -1,7 +1,8 @@
 param(
   [string]$IdfPath = 'C:\Espressif\frameworks\esp-idf-v5.3.1',
   [string]$ToolsPath = 'C:\Espressif',
-  [string]$PythonEnv = 'C:\Espressif\python_env\idf5.3_py3.11_env'
+  [string]$PythonEnv = 'C:\Espressif\python_env\idf5.3_py3.11_env',
+  [string]$StageRoot = ''
 )
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -12,7 +13,8 @@ $env:PATH = "$PythonEnv\Scripts;$env:PATH"
 $env:PYTHONUTF8 = '1'
 . (Join-Path $IdfPath 'export.ps1')
 # Independent ASCII build workspace, same layout as this standalone project.
-$stage = Join-Path $ToolsPath 'thermostat-40-solo'
+if (-not $StageRoot) { $StageRoot = Join-Path $project 'build\idf' }
+$stage = $StageRoot
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item -LiteralPath "$project\firmware" -Destination $stage -Recurse -Force
 Copy-Item -LiteralPath "$project\common" -Destination $stage -Recurse -Force

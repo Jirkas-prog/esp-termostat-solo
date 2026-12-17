@@ -1,5 +1,6 @@
 #pragma once
 #include "core.h"
+#include "ui_language.h"
 
 namespace solo {
 // Render directly into the existing 240x135 DMA frame, including quarter turns.
@@ -7,6 +8,7 @@ namespace solo {
 struct LcdCanvas {
     uint16_t *pixels;
     uint16_t rotation;
+    UiLanguage language=UiLanguage::Czech;
     int width() const { return rotation%180?135:240; }
     int height() const { return rotation%180?240:135; }
     void pixel(int x,int y,uint16_t rgb);

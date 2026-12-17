@@ -41,7 +41,7 @@ void analysis_start() {
     if(nvs_open("solo_analysis",NVS_READWRITE,&h)==ESP_OK) {
         AnalysisStored stored; size_t size=sizeof(stored);
         auto error=nvs_get_blob(h,"model",&stored,&size); nvs_close(h);
-        if(error==ESP_OK && size==sizeof(stored) && valid(stored)) { config=stored.config; configSaved=true; }
+        if(error==ESP_OK && decode_analysis(&stored,size,config)) configSaved=true;
         else if(error==ESP_ERR_NVS_NOT_FOUND) configSaved=persist(config);
         // Corrupt/unknown formats are not silently overwritten. Saving valid settings repairs them.
     }
@@ -97,6 +97,12 @@ cJSON *analysis_json(const State &state) {
     cJSON_AddNumberToObject(doc,"valid_for_s",15);
     cJSON_AddStringToObject(doc,"quality",r.quality); cJSON_AddStringToObject(doc,"thermal_state",r.thermal);
     cJSON_AddStringToObject(doc,"stove_state",stove_phase_name(r.stove));
+    cJSON_AddStringToObject(doc,"refuel_state",refuel_state_name(r.refuel));
+    const char *refuelMessage=r.refuel==RefuelState::LastChance?"Poslední šance přiložit.":
+        r.refuel==RefuelState::Refuel?"Je potřeba přiložit.":r.refuel==RefuelState::None?"Přiložení zatím nehlásím":
+        r.refuel==RefuelState::Disabled?"Rozpoznávání vypnuto":"Neurčeno";
+    cJSON_AddStringToObject(doc,"refuel_message",refuelMessage);
+    cJSON_AddBoolToObject(doc,"refuel_cycle_seen",r.refuel_cycle_seen);
     cJSON_AddNumberToObject(doc,"stove_history_s",r.stove_history_s);
     cJSON_AddStringToObject(doc,"circulation",circulation_name(r.circulation));
     cJSON_AddNullToObject(doc,"pump_running"); // motor operation has no measured input yet
@@ -109,6 +115,8 @@ cJSON *analysis_json(const State &state) {
     };
     number("inlet_filtered_c",r.inlet); number("outlet_filtered_c",r.outlet); number("delta_filtered_c",r.delta);
     number("inlet_rate_c_min",r.inlet_rate); number("outlet_rate_c_min",r.outlet_rate);
+    number("thermal_rate_c_min",r.thermal_rate);
+    number("refuel_inlet_rate_c_min",r.refuel_inlet_rate); number("refuel_outlet_rate_c_min",r.refuel_outlet_rate);
     number("circulation_score",r.flow_score); number("heat_rate_c_min",r.heat_rate);
     number("relative_output_pct",r.relative_pct); number("source_to_water_kw_est",r.source_kw);
     number("water_export_kw_est",r.export_kw); number("output_rate_pct_min",r.power_rate);

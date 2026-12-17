@@ -15,9 +15,9 @@ import yaml
 from jinja2 import Environment, StrictUndefined
 
 args=argparse.ArgumentParser()
-args.add_argument('--stage',type=Path,default=Path('C:/Espressif/thermostat-40-solo'))
+args.add_argument('--stage',type=Path,default=root/'build/idf')
 stage=args.parse_args().stage
-release=root/'releases/0.8.5'
+release=root/'releases/0.8.8'
 manifest=json.loads((release/'manifest.json').read_text())
 assert f"const PAGE_FIRMWARE='solo-{manifest['version']}';" in (root/'firmware/main/web/index.html').read_text(encoding='utf-8'), 'Web/firmware version mismatch'
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -29,7 +29,7 @@ for name,expected in manifest['source_sha256'].items():
 app=(release/'esp_termostat_solo.bin').read_bytes()
 factory=(release/'factory.bin').read_bytes()
 assert app[0]==0xe9 and struct.unpack_from('<H',app,12)[0]==0,'Wrong target chip'
-for asset in ['index.html','logo.svg']:
+for asset in ['index.html','logo.svg','i18n.js']:
     assert (root/'firmware/main/web'/asset).read_bytes() in app,('web asset missing from image',asset)
 assert 'CONFIG_HTTPD_MAX_REQ_HDR_LEN=1536' in (stage/'firmware/sdkconfig').read_text()
 assert factory[0x10000:0x10000+len(app)]==app

@@ -3,11 +3,11 @@
 #include <cstring>
 
 namespace solo {
-// Empirical first-cycle calibration; see docs/kalibrace-2026-11-01/DRUHY_CYKLUS.md.
+// Provisional empirical constants; applicability and limitations: docs/ANALYSIS.md.
 static constexpr float MixingDropFraction=0.61f;
 static constexpr uint32_t MixingDurationMs=200000;
 // Provisional phase calibration, independent of the minute-scale water trend.
-// See docs/STAVY_KAMEN.md; pump-off/cooldown is deliberately not inferred here.
+// Pump-off/cooldown is deliberately not inferred here.
 static constexpr float HeatingDeltaC=2,DecliningDeltaC=3;
 static constexpr uint32_t StoveSmoothMs=600000,StoveHistoryMs=900000;
 const AnalysisField AnalysisFields[]={
@@ -22,12 +22,38 @@ bool valid(const AnalysisConfig &c) {
         const auto &f=AnalysisFields[i]; float v=c.*(f.member);
         if(!std::isfinite(v) || v<f.minimum || v>f.maximum || (f.step==1 && v!=std::floor(v))) return false;
     }
-    return c.max_gap_s<c.trend_s && c.flow_off_score<c.flow_on_score &&
-        (!c.heat_model_enabled || (c.flow_model_enabled && c.reference_rate>=0.01f));
+    return c.max_gap_s<c.trend_s && c.max_gap_s<c.thermal_trend_s && c.flow_off_score<c.flow_on_score &&
+        (!c.heat_model_enabled || (c.flow_model_enabled && c.reference_rate>=0.01f)) &&
+        c.refuel_urgent_c<c.refuel_ready_c && c.refuel_ready_c<c.refuel_hot_c &&
+        c.refuel_history_s>=c.refuel_smooth_s && c.refuel_gap_s<c.refuel_hold_s &&
+        (!c.refuel_enabled || c.refuel_urgent_c>c.ambient_c+c.cold_band_c);
 }
 void seal(AnalysisStored &s) { s.crc=crc32(&s,offsetof(AnalysisStored,crc)); }
 bool valid(const AnalysisStored &s) {
-    return s.magic==0x414e4c31 && s.format==1 && valid(s.config) && s.crc==crc32(&s,offsetof(AnalysisStored,crc));
+    return s.magic==0x414e4c31 && s.format==3 && valid(s.config) && s.crc==crc32(&s,offsetof(AnalysisStored,crc));
+}
+bool decode_analysis(const void *data,size_t size,AnalysisConfig &out) {
+    if(!data || size<12) return false;
+    const auto *bytes=static_cast<const unsigned char *>(data);
+    uint32_t magic,format; std::memcpy(&magic,bytes,4); std::memcpy(&format,bytes+4,4);
+    if(magic!=0x414e4c31) return false;
+    AnalysisConfig decoded;
+    if(format==1 || format==2) {
+        static_assert(offsetof(AnalysisConfig,thermal_trend_s)==124,"Keep the v1 parameter order intact");
+        static_assert(offsetof(AnalysisConfig,refuel_enabled)==132,"Keep the v2 parameter order intact");
+        const size_t prefix=format==1?124:132;
+        if(size!=8+prefix+4) return false;
+        uint32_t checksum; std::memcpy(&checksum,bytes+size-4,4);
+        if(checksum!=crc32(bytes,size-4)) return false;
+        // Preserve every old parameter/revision; appended defaults take effect.
+        std::memcpy(&decoded,bytes+8,prefix);
+    } else if(format==3 && size==sizeof(AnalysisStored)) {
+        AnalysisStored stored; std::memcpy(&stored,data,size);
+        if(!valid(stored)) return false;
+        decoded=stored.config;
+    } else return false;
+    if(!valid(decoded)) return false;
+    out=decoded; return true;
 }
 const char *circulation_name(Circulation state) {
     return state==Circulation::Flow?"likely_flow":state==Circulation::Stagnant?"likely_stagnant":"unknown";
@@ -42,10 +68,88 @@ const char *stove_phase_name(StovePhase state) {
         default: return "unknown";
     }
 }
+const char *refuel_state_name(RefuelState state) {
+    switch(state) {
+        case RefuelState::Disabled: return "disabled";
+        case RefuelState::None: return "none";
+        case RefuelState::Refuel: return "refuel";
+        case RefuelState::LastChance: return "last_chance";
+        default: return "unknown";
+    }
+}
+void ThermalAnalysis::update_refuel(AnalysisResult &r,const State &s,const AnalysisConfig &c,uint32_t now) {
+    // Advisory pattern detector, independent of pump control and the power model.
+    // Preserve long context over a short bad sample, never publish through it.
+    if(!c.refuel_enabled) { refuel={}; r.refuel=RefuelState::Disabled; return; }
+    if(refuel.revision!=c.revision || refuel.settings!=s.settings.revision || refuel.boot!=s.boot ||
+       (refuel.initialized && age(now,refuel.last)>c.refuel_gap_s*1000)) refuel={};
+    refuel.revision=c.revision; refuel.settings=s.settings.revision; refuel.boot=s.boot;
+    if(!s.values.valid[0] || !s.values.valid[1] || s.sample_age_ms[0]>=SampleTimeoutMs || s.sample_age_ms[1]>=SampleTimeoutMs) {
+        refuel.healthyAt=refuel.candidateAt=refuel.hotAt=now; return;
+    }
+    const float in=s.values.inlet/100.f,out=s.values.outlet/100.f,delta=out-in;
+    if(!refuel.initialized) {
+        refuel.initialized=true; refuel.start=refuel.last=refuel.healthyAt=refuel.candidateAt=now;
+        refuel.inlet=in; refuel.outlet=refuel.fastOutlet=out;
+    }
+    const auto elapsed=age(now,refuel.last);
+    if(elapsed>2000) refuel.healthyAt=refuel.candidateAt=refuel.hotAt=now;
+    const float alpha=1-std::exp(-float(elapsed)/(c.refuel_smooth_s*1000));
+    refuel.inlet+=alpha*(in-refuel.inlet); refuel.outlet+=alpha*(out-refuel.outlet);
+    refuel.fastOutlet+=(1-std::exp(-float(elapsed)/(c.thermal_trend_s*1000)))*(out-refuel.fastOutlet);
+    refuel.last=now;
+    const bool hot=out>=c.refuel_hot_c && delta>=c.refuel_delta_c;
+    if(hot!=refuel.hot) { refuel.hot=hot; refuel.hotAt=now; }
+    if(hot && age(now,refuel.hotAt)>=c.refuel_hold_s*1000) refuel.armed=true;
+    r.refuel_cycle_seen=refuel.armed;
+    if(age(now,refuel.start)<c.refuel_history_s*1000 || age(now,refuel.healthyAt)<c.refuel_hold_s*1000) return;
+    r.refuel_inlet_rate=(in-refuel.inlet)*60/c.refuel_smooth_s;
+    r.refuel_outlet_rate=(out-refuel.outlet)*60/c.refuel_smooth_s;
+    const float shortRate=(out-refuel.fastOutlet)*60/c.thermal_trend_s;
+    const bool warning=refuel.state==RefuelState::Refuel || refuel.state==RefuelState::LastChance;
+    const bool cold=std::max(in,out)<=c.ambient_c+c.cold_band_c && shortRate<c.refuel_recover_c_min;
+    const bool recovering=shortRate>=c.refuel_recover_c_min && out>=refuel.warningOutlet+c.refuel_hysteresis_c;
+    const bool falling=refuel.armed && !cold && delta>=0 && delta<=c.refuel_delta_c &&
+        r.refuel_inlet_rate<=-c.refuel_fall_c_min && r.refuel_outlet_rate<=-c.refuel_fall_c_min && shortRate<=0;
+    RefuelState next=refuel.state;
+    if(cold || (warning && recovering)) next=RefuelState::None;
+    else if(falling && out<=c.refuel_urgent_c) next=RefuelState::LastChance;
+    else if(falling && out<=c.refuel_ready_c && !warning) next=RefuelState::Refuel;
+    if(next!=refuel.candidate) { refuel.candidate=next; refuel.candidateAt=now; }
+    if(age(now,refuel.candidateAt)>=c.refuel_hold_s*1000) {
+        if(next!=refuel.state && next!=RefuelState::None) refuel.warningOutlet=out;
+        refuel.state=next;
+        if(cold) refuel.armed=false;
+    }
+    r.refuel=refuel.state; r.refuel_cycle_seen=refuel.armed;
+}
 void ThermalAnalysis::reset() {
     count=0; head=0; initialized=false; mode=Circulation::Unknown; candidate=Circulation::Unknown;
-    peakTracking=false; redistributing=false; mixingForecastValid=false; thermalTrend=Trend::Steady;
+    peakTracking=false; redistributing=false; mixingForecastValid=false;
+    thermalTrend=thermalCandidate=Trend::Unknown; thermalCandidateAt=0;
     stoveInitialized=false; stove=stoveCandidate=StovePhase::Unknown;
+}
+void ThermalAnalysis::update_thermal_trend(AnalysisResult &r,const AnalysisConfig &c,uint32_t now) {
+    r.thermal_rate=slope(&Point::outlet,now,c.thermal_trend_s);
+    if(redistributing) {
+        // A pump-transition signature is an event, not evidence for a lasting
+        // direction. Start fresh confirmation when the event ends.
+        thermalTrend=thermalCandidate=Trend::Unknown; thermalCandidateAt=now;
+        r.thermal="redistributing"; return;
+    }
+    if(age(now,start)<c.thermal_trend_s*1000 || !std::isfinite(r.thermal_rate)) {
+        thermalTrend=thermalCandidate=Trend::Unknown; thermalCandidateAt=now; return;
+    }
+    Trend next=thermalTrend;
+    if(r.thermal_rate>c.trend_deadband) next=Trend::Warming;
+    else if(r.thermal_rate<-c.trend_deadband) next=Trend::Cooling;
+    else if((thermalTrend==Trend::Warming && r.thermal_rate>=c.trend_deadband*0.5f) ||
+            (thermalTrend==Trend::Cooling && r.thermal_rate<=-c.trend_deadband*0.5f)) next=thermalTrend;
+    else next=std::max(r.inlet,r.outlet)<c.ambient_c+c.cold_band_c?Trend::Cool:Trend::Steady;
+    if(next!=thermalCandidate) { thermalCandidate=next; thermalCandidateAt=now; }
+    if(age(now,thermalCandidateAt)>=c.thermal_hold_s*1000) thermalTrend=next;
+    r.thermal=thermalTrend==Trend::Warming?"warming":thermalTrend==Trend::Cooling?"cooling":
+        thermalTrend==Trend::Cool?"cool":thermalTrend==Trend::Steady?"steady":"unknown";
 }
 void ThermalAnalysis::update_stove(AnalysisResult &r,const AnalysisConfig &c,uint32_t now) {
     if(!stoveInitialized || redistributing) {
@@ -99,8 +203,9 @@ float ThermalAnalysis::slope(float Point::*field,uint32_t now,float window_s) co
 }
 AnalysisResult ThermalAnalysis::update(const State &s,const AnalysisConfig &c,uint32_t now) {
     AnalysisResult r; r.revision=c.revision; r.boot=s.boot; r.sequence=s.sequence; r.at=now;
-    if(!valid(c)) { reset(); r.quality="invalid_config"; return r; }
-    if(!c.enabled) { reset(); r.quality="disabled"; return r; }
+    if(!valid(c)) { reset(); refuel={}; r.quality="invalid_config"; return r; }
+    if(!c.enabled) { reset(); refuel={}; r.quality="disabled"; return r; }
+    update_refuel(r,s,c,now);
     if(c.heat_model_enabled) r.model="waiting_for_circulation";
     // The independent thermostat remains responsible for protective control.
     if((s.values.valid[0] && s.values.temperature[0]/100.f>=c.high_temp_c) ||
@@ -124,13 +229,6 @@ AnalysisResult ThermalAnalysis::update(const State &s,const AnalysisConfig &c,ui
     r.inlet_rate=slope(&Point::inlet,now,c.trend_s); r.outlet_rate=slope(&Point::outlet,now,c.trend_s);
     if(!std::isfinite(r.inlet_rate) || !std::isfinite(r.outlet_rate)) return r;
     r.quality="ready";
-    // Schmitt band: enter at the configured limit, leave at half the limit.
-    if(r.outlet_rate>c.trend_deadband) thermalTrend=Trend::Warming;
-    else if(r.outlet_rate<-c.trend_deadband) thermalTrend=Trend::Cooling;
-    else if((thermalTrend==Trend::Warming && r.outlet_rate<c.trend_deadband*0.5f) ||
-            (thermalTrend==Trend::Cooling && r.outlet_rate>-c.trend_deadband*0.5f)) thermalTrend=Trend::Steady;
-    r.thermal=std::max(in,out)<c.ambient_c+c.cold_band_c?"cool":
-        thermalTrend==Trend::Warming?"warming":thermalTrend==Trend::Cooling?"cooling":"steady";
     // First-cycle calibration (2026-11-01); second refuelling cycle held out.
     // A temperature signature, not confirmation of motor operation or fire output.
     if(!redistributing && age(now,peakAt)<=120000 && peakOutlet-peakInlet>=5 &&
@@ -141,8 +239,8 @@ AnalysisResult ThermalAnalysis::update(const State &s,const AnalysisConfig &c,ui
     if(redistributing && (age(now,peakAt)>300000 || r.outlet_rate>-c.trend_deadband*0.5f)) {
         redistributing=false; peakTracking=false;
     }
+    update_thermal_trend(r,c,now);
     if(redistributing) {
-        r.thermal="redistributing";
         const float predicted=peakOutlet-MixingDropFraction*(peakOutlet-peakInlet);
         const auto elapsed=age(now,peakAt);
         // Do not retain an expired forecast or one contradicted by the measurements.

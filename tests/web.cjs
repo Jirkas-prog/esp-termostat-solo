@@ -6,24 +6,24 @@ const http=require('http'),fs=require('fs'),path=require('path'),assert=require(
 
 const root=path.resolve(__dirname,'..'),out=path.join(root,'test-output','web');fs.mkdirSync(out,{recursive:true});
 
-const reference=process.argv[2],otaBinary=fs.readFileSync(path.join(root,'releases/0.8.5/esp_termostat_solo.bin'));
+const reference=process.argv[2],otaBinary=fs.readFileSync(path.join(root,'releases/0.8.8/esp_termostat_solo.bin'));
 
 let stalePageOnce=false,htmlRequests=0;
 const server=http.createServer((req,res)=>{
 
-  const file=req.url==='/logo.svg'?'logo.svg':'index.html';
+  const file=req.url==='/logo.svg'?'logo.svg':req.url==='/i18n.js'?'i18n.js':'index.html';
 
   if(req.url==='/reference'&&reference){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(fs.readFileSync(reference))}
 
-  res.setHeader('Content-Type',file.endsWith('svg')?'image/svg+xml':'text/html; charset=utf-8');
+  res.setHeader('Content-Type',file.endsWith('svg')?'image/svg+xml':file.endsWith('js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
 
   let content=fs.readFileSync(path.join(root,'firmware/main/web',file));
-  if(req.url==='/'){htmlRequests++;if(stalePageOnce){stalePageOnce=false;content=content.toString('utf8').replace("const PAGE_FIRMWARE='solo-0.8.5';","const PAGE_FIRMWARE='solo-0.8.4';")}}
+  if(req.url==='/'){htmlRequests++;if(stalePageOnce){stalePageOnce=false;content=content.toString('utf8').replace("const PAGE_FIRMWARE='solo-0.8.8';","const PAGE_FIRMWARE='solo-0.8.4';")}}
   res.end(content);
 
 });
 
-const baseState={firmware:'solo-0.8.5',sequence:1,boot:12,uptime_s:480,saved:true,link:true,mqtt_connected:true,ap_active:false,ha_delivery:false,ip:'192.0.2.58',inlet:54.3,outlet:65.4,average:59.85,minimum:54.3,maximum:65.4,difference:11.1,pump_request:true,output_enabled:false,active_relay_mode:'none',command_sent:null,manual_remaining_s:0,faults:64,sensor1:{valid:true,raw:54.3,temperature:54.3,role:'inlet',calibration:0},sensor2:{valid:true,raw:65.4,temperature:65.4,role:'outlet',calibration:0},display:{temperature:65.4,night:true,diagnostics:false,clock_valid:true,local_minute:1323,brightness:10,ready:true},settings:{revision:5,outlet_sensor:2,display_rotation:0,on_source:'maximum',off_source:'maximum',on:60,off:55,force:85,min_on_s:60,manual_s:600,relay_mode:'none',pulse_ms:50,commissioned:false,display_source:'maximum',display_off:30,display_temp_off_enabled:true,display_night_enabled:true,display_night_start:1320,display_night_end:420,display_day_brightness:100,display_night_brightness:10}};
+const baseState={firmware:'solo-0.8.8',sequence:1,boot:12,uptime_s:480,saved:true,link:true,mqtt_connected:true,ap_active:false,ha_delivery:false,ip:'192.0.2.58',inlet:54.3,outlet:65.4,average:59.85,minimum:54.3,maximum:65.4,difference:11.1,pump_request:true,output_enabled:false,active_relay_mode:'none',command_sent:null,manual_remaining_s:0,faults:64,sensor1:{valid:true,raw:54.3,temperature:54.3,role:'inlet',calibration:0},sensor2:{valid:true,raw:65.4,temperature:65.4,role:'outlet',calibration:0},display:{temperature:65.4,night:true,diagnostics:false,clock_valid:true,local_minute:1323,brightness:10,ready:true},settings:{revision:5,outlet_sensor:2,display_rotation:0,on_source:'maximum',off_source:'maximum',on:60,off:55,force:85,min_on_s:60,manual_s:600,relay_mode:'none',pulse_ms:50,commissioned:false,display_source:'maximum',display_off:30,display_temp_off_enabled:true,display_night_enabled:true,display_night_start:1320,display_night_end:420,display_day_brightness:100,display_night_brightness:10}};
 
 const analysisFields=fs.readFileSync(path.join(root,'common/analysis_fields.inc'),'utf8').split(/\r?\n/).map(line=>line.match(/^X\((\w+),([^,]+),([^,]+),([^,]+),([^,]+),"([^"]+)","([^"]+)","([^"]+)"\)$/)).filter(Boolean).map(m=>({key:m[1],default:Number(m[2]),min:Number(m[3]),max:Number(m[4]),step:Number(m[5]),label:m[6],group:m[7],unit:m[8]}));
 
@@ -31,13 +31,14 @@ baseState.analysis={stove_state:'heating',quality:'ready',thermal_state:'warming
 
 (async()=>{await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin=`http://127.0.0.1:${server.address().port}`;
 
- const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
+ const browserServer=await chromium.launchServer({channel:process.env.BROWSER_CHANNEL||'msedge',headless:true});
+ const browser=await chromium.connect(browserServer.wsEndpoint());
 
  try{const page=await browser.newPage({viewport:{width:1440,height:1100}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 
  if(reference){await page.goto(origin+'/reference');await page.screenshot({path:path.join(out,'reference.png')})}
 
- let s=structuredClone(baseState),offline=false,hostname='ter01';let networkConfig=JSON.parse(fs.readFileSync(path.join(root,'test-output/network-fixture.json'),'utf8'));let otaPrepared=false;const otaInfo={supported:true,pending_verify:false,version:'0.8.5',slot:'ota_0',max_size:1966080,elf_sha256:'a'.repeat(64)};const writes=[];let analysisConfig={schema:1,model:'thermal-v1',revision:1,saved:true,fields:analysisFields,parameters:Object.fromEntries(analysisFields.map(f=>[f.key,f.default]))};
+ let s=structuredClone(baseState),offline=false,hostname='ter01';let lcdLanguage='cs';let networkConfig=JSON.parse(fs.readFileSync(path.join(root,'test-output/network-fixture.json'),'utf8'));let otaPrepared=false;const otaInfo={supported:true,pending_verify:false,version:'0.8.8',slot:'ota_0',max_size:1966080,elf_sha256:'a'.repeat(64)};const writes=[];let analysisConfig={schema:1,model:'thermal-v1',revision:1,saved:true,fields:analysisFields,parameters:Object.fromEntries(analysisFields.map(f=>[f.key,f.default]))};
 
  let sessionActive=false,sessionValue='',generation=0,displayRequested=false,protectedReads=0,activities=0;const authenticated=req=>sessionActive&&req.headers()['x-thermostat-session']===sessionValue;
 
@@ -45,7 +46,7 @@ baseState.analysis={stove_state:'heating',quality:'ready',thermal_state:'warming
 
   if(offline)return route.abort();
 
-  if(endpoint==='/api/info')return route.fulfill({json:{hostname,topic:'wifi2mqtt/termostat-solo',token:'test-token',free_heap:120000,auth_required:true,integrity:{network:JSON.stringify(networkConfig),analysis:JSON.stringify(analysisConfig.parameters)},ota:otaInfo}});
+  if(endpoint==='/api/info')return route.fulfill({json:{hostname,lcd_language:lcdLanguage,topic:'wifi2mqtt/termostat-solo',token:'test-token',free_heap:120000,auth_required:true,integrity:{network:JSON.stringify(networkConfig),analysis:JSON.stringify(analysisConfig.parameters)},ota:otaInfo}});
 
   if(endpoint==='/api/auth')return route.fulfill({json:{ready:true,authenticated:authenticated(req),expires_in_s:authenticated(req)?300:0,retry_after_s:0,display_retry_s:0}});
 
@@ -66,6 +67,8 @@ baseState.analysis={stove_state:'heating',quality:'ready',thermal_state:'warming
   if(endpoint==='/api/update'){assert(otaPrepared);const image=req.postDataBuffer();assert.equal(image[0],0xe9);assert.equal(req.headers()['content-type'],'application/octet-stream');otaInfo.elf_sha256=image.subarray(176,208).toString('hex');otaInfo.slot='ota_1';s.boot++;sessionActive=false;return route.fulfill({json:{ok:true,restarting:true}})}
 
   const body=req.postDataJSON();writes.push({endpoint,body});
+
+  if(endpoint==='/api/display-language'){assert(['cs','en'].includes(body.language));assert.deepEqual(Object.keys(body),['language']);lcdLanguage=body.language;return route.fulfill({json:{language:lcdLanguage}})}
 
   if(endpoint==='/api/analysis'){if(body.revision!==analysisConfig.revision)return route.fulfill({status:409,json:{error:'Model se zmenil'}});analysisConfig.parameters=body.parameters;analysisConfig.revision++;s.analysis.config_revision=analysisConfig.revision;return route.fulfill({json:analysisConfig})}
 
@@ -119,6 +122,69 @@ baseState.analysis={stove_state:'heating',quality:'ready',thermal_state:'warming
  await page.locator('#request-pin').click();assert(displayRequested);await page.locator('#pin').fill('1111');await page.locator('#pin-submit').click();await page.locator('#pin-form .feedback.error').waitFor();assert(await page.locator('#nastaveni').isHidden());await page.waitForTimeout(1100);
 
  await unlock();await refresh();assert(protectedReads>0);const passive=activities;await refresh();await refresh();assert.equal(activities,passive,'Passive polling extended session');
+
+ // Clean/migrated browser profile: language is independent of every device setting.
+ const originalSettings=JSON.stringify(s.settings),originalNetwork=JSON.stringify(networkConfig);
+ const originalAnalysis=JSON.stringify(analysisConfig.parameters),beforeLanguageWrites=writes.length;
+ await page.selectOption('#web-language','en');
+ assert.equal(await page.locator('html').getAttribute('lang'),'en');
+ assert.equal(await page.locator('#page-caption').textContent(),'Settings');
+ assert.equal(await page.locator('[data-temp=outlet]').textContent(),'65.4');
+ assert.equal(await page.locator('#inlet-probe').textContent(),'Sensor 1');
+ assert.match(await page.locator('#last-update').textContent(),/^Updated /);
+ assert.equal(await page.evaluate(()=>localStorage.getItem('thermostat-language')),'en');
+ await page.reload();await refresh();
+ assert.equal(await page.locator('html').getAttribute('lang'),'en');
+ assert.equal(await page.locator('#web-language').inputValue(),'en');
+ const enTabs=['Thermostat','Display','Sensors','Stove analysis','Device','Wi-Fi and hotspot','MQTT and Home Assistant','OTA update'];
+ for(const width of [320,1440]){
+  await page.setViewportSize({width,height:1050});
+  for(const name of enTabs){await openSettings(name);assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`English overflow at ${width}: ${name}`)}
+ }
+ await openSettings('Display');
+ await page.locator('#lcd-language').selectOption('en');
+ await page.locator('#lcd-language-form button').click();
+ await page.locator('#lcd-language-form .feedback').filter({hasText:'LCD language saved.'}).waitFor();
+ assert.equal(lcdLanguage,'en');assert.equal(JSON.stringify(s.settings),originalSettings);
+ await page.reload();await refresh();assert.equal(await page.locator('#lcd-language').inputValue(),'en');
+ await page.selectOption('#web-language','cs');
+ assert.equal(await page.locator('#lcd-language').inputValue(),'en','Web choice changed the LCD language');
+ await page.selectOption('#web-language','en');
+ await openSettings('Wi-Fi and hotspot');
+ await page.locator('[data-wifi-id="0"] [data-edit]').click();
+ await page.locator('[name=wifi_0_ssid]').fill('Displej');
+ await page.locator('[name=wifi_0_password]').fill('synthetic-password');
+ await page.selectOption('#web-language','cs');await page.selectOption('#web-language','en');
+ assert.equal(await page.locator('[name=wifi_0_ssid]').inputValue(),'Displej');
+ assert.equal(await page.locator('[data-wifi-id="0"] .wifi-title').textContent(),'Displej');
+ assert.equal(await page.locator('[name=wifi_0_password]').inputValue(),'synthetic-password');
+ await page.locator('#wifi button[type=reset]').click();await page.locator('#wifi .feedback').filter({hasText:'Saved connection loaded.'}).waitFor();
+ await openSettings('Sensors');await page.locator('[name=calibration1_centi]').fill('1.75');
+ await page.selectOption('#web-language','cs');await page.selectOption('#web-language','en');
+ assert.equal(await page.locator('[name=calibration1_centi]').inputValue(),'1.75');
+ await page.locator('#sensors-form button[type=reset]').click();
+ await openSettings('Stove analysis');await page.locator('[name=ambient_c]').fill('27');
+ await page.selectOption('#web-language','cs');await page.selectOption('#web-language','en');
+ assert.equal(await page.locator('[name=ambient_c]').inputValue(),'27');
+ assert(await page.getByText('Assumed room temperature',{exact:true}).isVisible());
+ await page.locator('#analysis-form button[type=reset]').click();await page.locator('#analysis-form .feedback').filter({hasText:'Saved parameters loaded.'}).waitFor();
+ // Every server error has an English presentation, while protocol values stay unchanged.
+ const serverErrors=[...fs.readFileSync(path.join(root,'firmware/main/web.cpp'),'utf8').matchAll(/\\"error\\":\\"([^"\\]+)/g)].map(m=>m[1]);
+ for(const value of serverErrors){const translated=await page.evaluate(v=>I18n.error(v),value);if(!value.startsWith('Invalid LCD')&&!value.startsWith('LCD language'))assert.notEqual(translated,value,`Missing API translation: ${value}`)}
+ const fields=analysisFields.flatMap(f=>[f.label,f.group]);for(const value of fields)assert.notEqual(await page.evaluate(v=>I18n.tr(v),value),value,`Missing analysis label: ${value}`);
+ assert.equal(JSON.stringify(s.settings),originalSettings);assert.equal(JSON.stringify(networkConfig),originalNetwork);assert.equal(JSON.stringify(analysisConfig.parameters),originalAnalysis);
+ assert(writes.slice(beforeLanguageWrites).every(w=>w.endpoint==='/api/display-language'));
+ await page.locator('#back-overview').click();
+ await page.screenshot({path:path.join(out,'overview-en-1440.png'),fullPage:true});
+ await page.setViewportSize({width:375,height:900});await page.screenshot({path:path.join(out,'overview-en-375.png'),fullPage:true});
+ await page.selectOption('#web-language','cs');await page.reload();await refresh();
+ assert.equal(await page.locator('[data-temp=outlet]').textContent(),'65,4');
+ await openSettings('Displej');await page.locator('#lcd-language').selectOption('cs');await page.locator('#lcd-language-form button').click();await page.locator('#lcd-language-form .feedback').filter({hasText:'Jazyk LCD uložen.'}).waitFor();
+ assert.equal(lcdLanguage,'cs');
+ await page.evaluate(()=>localStorage.setItem('thermostat-language','cz'));await page.reload();await refresh();
+ assert.equal(await page.locator('html').getAttribute('lang'),'cs','Unsupported legacy code must fall back to cs');
+ await page.selectOption('#web-language','en');await page.reload();await refresh();await page.selectOption('#web-language','cs');
+ console.log('PASS: cs/en/reload/cs on clean and migrated profiles, independent persisted LCD language, all English settings at 320/1440px, formats, server errors, model captions, dirty values and user SSIDs preserved, no control/network/model mutation');
 
  for(const width of [320,375,700,1100,1440]){
 
@@ -302,7 +368,12 @@ baseState.analysis={stove_state:'heating',quality:'ready',thermal_state:'warming
 
  assert.deepEqual(errors,[]);console.log('PASS: five responsive widths, compact overview/eight gated settings cards, login/idle expiry, ordered Wi-Fi/AP list/add/remove, Wi-Fi/MQTT credentials and revisions, OTA prepare/upload/identity/persistence; drafts survive polling; persisted saves, analysis model export/import/independent revision/draft/validation, stale revision rejection, separate calibrations, manual simulation, probe-role assignment, four rotations and LCD preview, null/offline states, hostname flow, keyboard navigation; no JS errors');
 
- }finally{await browser.close();server.close()}
+ }catch(error){console.error(error);throw error}finally{
+  // Edge can leave its automation shutdown pending on Windows. Bound teardown
+  // and terminate only the browser process created by this isolated test.
+  await Promise.race([browser.close().then(()=>browserServer.kill()),new Promise(resolve=>setTimeout(resolve,5000))]);
+  browserServer.process().kill('SIGKILL');server.closeAllConnections();server.close();
+ }
 
-})().catch(e=>{console.error(e);server.close();process.exitCode=1});
+})().then(()=>process.exit(0),e=>{console.error(e);server.close();process.exit(1)});
 

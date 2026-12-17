@@ -1,4 +1,6 @@
 #include "app.h"
+#include "ui_language.h"
+#include "lcd_font.h"
 #include "network_settings.h"
 #include "web_access.h"
 #include "board.h"
@@ -29,7 +31,9 @@ static bool editing=false,touched=false;
 static int field=0;
 static Settings draft;
 static uint32_t lastTouch=0, errorUntil=0;
-static constexpr const char *names[]={"Zdroj ZAP","Zapnout C","Zdroj VYP","Vypnout C","Havarijni C","Min. beh s","Rucni beh s","Kalibrace sondy 1 C","Kalibrace sondy 2 C","Vystup rele","Impulz ms","LCD zdroj zhasnuti","LCD vypinat teplotou","LCD vypnout pod C","LCD denni jas %","LCD nocni casovac","LCD noc od","LCD noc do","LCD nocni jas %","Vystupni sonda","LCD otoceni"};
+static constexpr const char *names[][2]={{"Zdroj ZAP","ON source"},{"Zapnout °C","Switch on °C"},{"Zdroj VYP","OFF source"},{"Vypnout °C","Switch off °C"},{"Havarijní °C","Emergency °C"},{"Min. běh s","Min. run s"},{"Ruční běh s","Manual run s"},{"Kalibrace 1 °C","Offset 1 °C"},{"Kalibrace 2 °C","Offset 2 °C"},{"Výstup relé","Relay output"},{"Impulz ms","Pulse ms"},{"Zdroj zhasnutí","Off source"},{"Zhasínat teplotou","Temperature off"},{"Zhasnout pod °C","Off below °C"},{"Denní jas %","Day brightness %"},{"Noční časovač","Night timer"},{"Noc od","Night start"},{"Noc do","Night end"},{"Noční jas %","Night brightness %"},{"Výstupní sonda","Outlet probe"},{"Otočení LCD","LCD rotation"},{"Jazyk / Language","Language / Jazyk"}};
+static const char *lcd_t(const char *cs,const char *en) { return ui_language()==UiLanguage::Czech?cs:en; }
+static UiLanguage draftLanguage=UiLanguage::Czech;
 static constexpr int FieldCount=sizeof(names)/sizeof(names[0]);
 int display_brightness() { return currentBrightness.load(); }
 bool display_network_grace() { return networkGrace.load(); }
@@ -86,7 +90,7 @@ static int value() {
     case 13:return draft.display.off_below; case 14:return draft.display.day_brightness;
     case 15:return draft.display.night_enabled; case 16:return draft.display.night_start;
     case 17:return draft.display.night_end; case 18:return draft.display.night_brightness;
-    case 19:return draft.outlet_sensor; default:return draft.display.rotation;
+    case 19:return draft.outlet_sensor; case 20:return draft.display.rotation; default:return int(draftLanguage);
     }
 }
 static void adjust(int delta) {
@@ -115,18 +119,20 @@ static void adjust(int delta) {
     case 18:draft.display.night_brightness=std::clamp(n,1,100);break;
     case 19:draft.outlet_sensor=std::clamp(n,1,2);break;
     case 20:draft.display.rotation=(n+360)%360;break;
+    case 21:draftLanguage=UiLanguage(std::clamp(n,0,1));break;
     }
 }
 static const char *source_label(int n) {
-    static const char *labels[]={"VSTUP","VYSTUP","PRUMER","MINIMUM","MAXIMUM"};
+    const char *labels[]={lcd_t("VSTUP","INLET"),lcd_t("VÝSTUP","OUTLET"),lcd_t("PRŮMĚR","AVERAGE"),"MINIMUM","MAXIMUM"};
     return n>=0 && n<5?labels[n]:"?";
 }
 static const char *relay_label(int n) {
-    static const char *labels[]={"BEZ VYSTUPU","NC","NO","BISTABILNI"};
+    const char *labels[]={lcd_t("BEZ VÝSTUPU","NO OUTPUT"),"NC","NO",lcd_t("BISTABILNÍ","LATCHING")};
     return n>=0 && n<4?labels[n]:"?";
 }
-static void unlock(uint32_t now) { draft=snapshot().settings; editing=true; field=0; lastTouch=now; }
+static void unlock(uint32_t now) { draft=snapshot().settings; draftLanguage=ui_language(); editing=true; field=0; lastTouch=now; }
 static void save(uint32_t now) {
+    if(field==21) { if(set_ui_language(draftLanguage)) editing=false; else errorUntil=now+3000; return; }
     Command c{}; c.type=CommandType::Settings; c.settings=draft;
     // Avoid overwriting a newer USB edit with an old on-screen draft.
     if(draft.revision==snapshot().settings.revision && valid(draft) && command(c)) editing=false;
@@ -134,10 +140,11 @@ static void save(uint32_t now) {
 }
 static void temp_text(char *buf,size_t size,int16_t v) {
     if(v==InvalidTemp) snprintf(buf,size,"--.-"); else snprintf(buf,size,"%.1f",v/100.0);
+    lcd_font::decimal(buf,ui_language()==UiLanguage::Czech);
 }
 static void render(uint32_t now) {
     auto s=snapshot(); memset(pixels,0,240*135*2);
-    canvas={pixels,s.settings.display.rotation};
+    canvas={pixels,s.settings.display.rotation,ui_language()};
     bool portrait=canvas.width()<canvas.height();
     auto net=network_info(); int minute=local_minute();
     static bool wasAP=false;
@@ -150,11 +157,11 @@ static void render(uint32_t now) {
     temp_text(a,sizeof(a),s.values.inlet); temp_text(b,sizeof(b),s.values.outlet);
     char pin[5]; bool showingPin=web_display_pin(pin);
     if(showingPin) {
-        line(8,"PIN / NASTAVENI",0x07ff);
+        line(8,lcd_t("PIN / NASTAVENÍ","PIN / SETTINGS"),0x07ff);
         int scale=portrait?4:6;
         int width=lcd_text_width(pin)*scale;
         canvas.text((canvas.width()-width)/2,portrait?80:43,pin,0xffff,scale,scale);
-        line(portrait?180:112,"Platnost zobrazeni 1 min");
+        line(portrait?180:112,lcd_t("Zobrazení nejvýše 1 min","Visible for up to 1 min"));
         view.brightness=s.settings.display.day_brightness;
     } else if(!editing && net.ap && grace) {
         line(3,"HOTSPOT / AP",0x07ff);
@@ -163,44 +170,46 @@ static void render(uint32_t now) {
             for(size_t i=0;i<strlen(value);i+=chunk) { snprintf(text,sizeof(text),"%.*s",chunk,value+i); line(y,text); y+=12; }
         };
         const auto &cfg=network_settings();
-        line(y,"Wi-Fi sit:"); y+=12; wrapped(cfg.ap_ssid);
-        line(y,"Heslo:"); y+=12; wrapped(cfg.ap_password);
+        line(y,lcd_t("Wi-Fi síť:","Wi-Fi network:")); y+=12; wrapped(cfg.ap_ssid);
+        line(y,lcd_t("Heslo:","Password:")); y+=12; wrapped(cfg.ap_password);
         snprintf(text,sizeof(text),"IP %s",net.ap_ip); line(y,text,0x07e0);
     } else if(!editing && !view.diagnostics) {
         canvas.temperatures(s.values);
     } else {
-    line(3,editing?"SOLO / NASTAVENI":"SOLO / DIAGNOSTIKA",0x07ff);
-    snprintf(text,sizeof(text),"Vst %s C",a);line(17,text,0xffff,2);
-    snprintf(text,sizeof(text),"Vys %s C",b);line(36,text,0xffff,2);
-    snprintf(text,sizeof(text),"%s / %s",s.demand?"OBEH ON":"OBEH OFF",s.active_relay==None?"SIMULACE":"VYSTUP");line(56,text,0xffe0);
+    line(3,editing?lcd_t("SOLO / NASTAVENÍ","SOLO / SETTINGS"):lcd_t("SOLO / DIAGNOSTIKA","SOLO / DIAGNOSTICS"),0x07ff);
+    snprintf(text,sizeof(text),lcd_t("Vst %s °C","In %s \u00b0C"),a);line(17,text,0xffff,2);
+    snprintf(text,sizeof(text),lcd_t("Výst %s °C","Out %s \u00b0C"),b);line(38,text,0xffff,2);
+    snprintf(text,sizeof(text),"%s / %s",s.demand?lcd_t("OBĚH ZAP","PUMP ON"):lcd_t("OBĚH VYP","PUMP OFF"),s.active_relay==None?lcd_t("SIMULACE","SIMULATION"):lcd_t("VÝSTUP","OUTPUT"));line(59,text,0xffe0);
     if(editing) {
         if(portrait) {
-            snprintf(text,sizeof(text),"Nastaveni %d/%d",field+1,FieldCount);line(87,text,0x07ff);
-            line(101,names[field],0x07ff);
-        } else { snprintf(text,sizeof(text),"%d/%d %s",field+1,FieldCount,names[field]);line(71,text,0x07ff); }
-        if(field==0 || field==2 || field==11) snprintf(text,sizeof(text),"%s",source_label(value()));
+            snprintf(text,sizeof(text),lcd_t("Nastavení %d/%d","Setting %d/%d"),field+1,FieldCount);line(87,text,0x07ff);
+            line(101,names[field][ui_language()==UiLanguage::Czech?0:1],0x07ff);
+        } else { snprintf(text,sizeof(text),"%d/%d %s",field+1,FieldCount,names[field][ui_language()==UiLanguage::Czech?0:1]);line(71,text,0x07ff); }
+        if(field==21) snprintf(text,sizeof(text),"%s",draftLanguage==UiLanguage::Czech?"Čeština":"English");
+        else if(field==0 || field==2 || field==11) snprintf(text,sizeof(text),"%s",source_label(value()));
         else if(field==9) snprintf(text,sizeof(text),"%s",relay_label(value()));
-        else if(field==12 || field==15) snprintf(text,sizeof(text),"%s",value()?"ZAP":"VYP");
+        else if(field==12 || field==15) snprintf(text,sizeof(text),"%s",value()?lcd_t("ZAP","ON"):lcd_t("VYP","OFF"));
         else if(field==16 || field==17) snprintf(text,sizeof(text),"%02d:%02d",value()/60,value()%60);
-        else if(field==19) snprintf(text,sizeof(text),"Sonda %d / GPIO%d",value(),value()==1?27:26);
-        else if(field==20) snprintf(text,sizeof(text),"%d stupnu",value());
+        else if(field==19) snprintf(text,sizeof(text),lcd_t("Sonda %d / GPIO%d","Probe %d / GPIO%d"),value(),value()==1?27:26);
+        else if(field==20) snprintf(text,sizeof(text),lcd_t("%d stupňů","%d degrees"),value());
         else if(field==1 || field==3 || field==4 || field==7 || field==8 || field==13) snprintf(text,sizeof(text),"%.2f",value()/100.0);
         else snprintf(text,sizeof(text),"%d",value());
+        if(field==1 || field==3 || field==4 || field==7 || field==8 || field==13) lcd_font::decimal(text,ui_language()==UiLanguage::Czech);
         line(portrait?126:85,text,0xffff,2);
-        if(portrait) { line(186,"Zamek = dalsi"); line(201,"Ulozit = potvrdit"); }
-        else line(110,"Zamek=dalsi Ulozit=potvrdit");
+        if(portrait) { line(186,lcd_t("Zámek = další","Lock = next")); line(201,lcd_t("Uložit = potvrdit","Save = confirm")); }
+        else line(110,lcd_t("Zámek=další Uložit=potvrdit","Lock=next Save=confirm"));
     } else {
         snprintf(text,sizeof(text),"WiFi:%s MQTT:%s",net.ap?"AP":s.link?"OK":"--",net.mqtt?"OK":"--");line(70,text);
         snprintf(text,sizeof(text),"IP %s",*net.ip?net.ip:"--");line(82,text);
-        if(minute<0) snprintf(text,sizeof(text),"Cas: cekam na NTP");
-        else snprintf(text,sizeof(text),"Cas %02d:%02d %s",minute/60,minute%60,view.night?"NOC":"DEN");
+        if(minute<0) snprintf(text,sizeof(text),lcd_t("Čas: čekám na NTP","Time: awaiting NTP"));
+        else snprintf(text,sizeof(text),lcd_t("Čas %02d:%02d %s","Time %02d:%02d %s"),minute/60,minute%60,view.night?lcd_t("NOC","NIGHT"):lcd_t("DEN","DAY"));
         line(94,text);
-        line(106,net.configured?"Sit nastavena":"Nastav sit pres AP",net.configured?0xffff:0xf800);
+        line(106,net.configured?lcd_t("Síť nastavena","Network configured"):lcd_t("Nastav síť přes AP","Set up network via AP"),net.configured?0xffff:0xf800);
     }
     int footer=portrait?224:123;
-    if(int32_t(errorUntil-now)>0) line(footer,portrait?"CHYBA / NOVEJSI STAV":"NEPLATNE / NOVEJSI NASTAVENI",0xf800);
-    else if(s.faults & HardwareChange) line(footer,"VYSTUP: NUTNY RESTART",0xf800);
-    else if(s.faults & NotCommissioned) line(footer,"VYSTUP: NUTNE UVEDENI",0xf800);
+    if(int32_t(errorUntil-now)>0) line(footer,portrait?lcd_t("CHYBA / NOVĚJŠÍ STAV","ERROR / NEWER STATE"):lcd_t("CHYBA / NOVĚJŠÍ NASTAVENÍ","ERROR / NEWER SETTINGS"),0xf800);
+    else if(s.faults & HardwareChange) line(footer,lcd_t("VÝSTUP: NUTNÝ RESTART","OUTPUT: RESTART NEEDED"),0xf800);
+    else if(s.faults & NotCommissioned) line(footer,lcd_t("VÝSTUP: NUTNÉ UVEDENÍ","OUTPUT: NOT COMMISSIONED"),0xf800);
     else { snprintf(text,sizeof(text),"HA:%s NVS:%s F:%02lX",s.delivered?"OK":"--",s.saved?"OK":"--",(unsigned long)s.faults);line(footer,text,s.faults?0xf800:0x07e0); }
     }
     if(esp_lcd_panel_draw_bitmap(panel,0,0,240,135,pixels)!=ESP_OK || xSemaphoreTake(drawn,pdMS_TO_TICKS(500))!=pdTRUE || !backlight(view.brightness)) {

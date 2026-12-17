@@ -5,13 +5,15 @@
       "id": "esp-termostat-solo",
       "name": "ESP Termostat Solo",
       "category": "esp32",
-      "description": "Jediná deska TTGO T-Display se dvěma sondami, webovým přehledem a MQTT.",
-      "version": "0.8.5",
+      "description": "Jediná deska TTGO T-Display se dvěma sondami, webovým přehledem a MQTT. Samostatná volba češtiny nebo angličtiny pro web a LCD. Zdrojový firmware; ruční sestavení, první instalace a následné OTA.",
+      "version": "0.8.8",
       "kind": "link",
       "repository": "https://github.com/Jirkas-prog/esp-termostat-solo",
-      "installUrl": "https://github.com/Jirkas-prog/esp-termostat-solo#sestaven%C3%AD-a-nastaven%C3%AD",
+      "installUrl": "https://github.com/Jirkas-prog/esp-termostat-solo#build-and-setup",
       "iconUrl": "https://raw.githubusercontent.com/Jirkas-prog/esp-termostat-solo/main/store/esp-termostat-solo/icon.png",
-      "screenshotUrl": "https://raw.githubusercontent.com/Jirkas-prog/esp-termostat-solo/main/store/esp-termostat-solo/preview.jpg"
+      "screenshotUrl": "https://raw.githubusercontent.com/Jirkas-prog/esp-termostat-solo/main/store/esp-termostat-solo/preview-0.8.8.jpg",
+      "nameEn": "ESP Termostat Solo",
+      "descriptionEn": "A single TTGO T-Display with two probes, a web dashboard and MQTT. Independent Czech or English choices for the web and LCD. Source firmware; manual build and initial installation, then OTA updates."
     }
   ]
 }

@@ -8,7 +8,7 @@ Teploty se výchozím nastavením posílají při změně 0,2 °C, nejdéle po 6
 Od 0.7.0 je výchozí **MQTT Discovery**: jedno zařízení **Termostat ter01** s 24
 entitami, s povoleným PINem od 0.8.0 má 25 entit. HA musí používat stejný broker a zapnuté Discovery se stejným prefixem.
 Webové **Nastavení → MQTT a Home Assistant** obsahuje přístupy, téma, jméno i
-Discovery. Viz [síťová dokumentace](../docs/SIT_A_MQTT.md).
+Discovery. Viz [síťová dokumentace](../README.cs.md#sestavení-a-nastavení).
 
 Dříve se publikovala pouze telemetrie, proto se při funkčním spojení nemuselo
 objevit zařízení v registru HA. Pro explicitní potvrzování doručení z HA je
@@ -30,9 +30,10 @@ homeassistant:
   packages: !include_dir_named packages
 ```
 
-Před restartem provést kontrolu konfigurace skutečného HA. V této práci se
-balíček do tvého HA nenahrával. Připojená deska má Wi-Fi a účet brokeru nastavené
-podle světýlek / IR remote a telemetrie na brokeru byla ověřená. Pro další desku použít hotspot podle [postupu instalace](../docs/UVEDENI_DO_PROVOZU.md).
+Před restartem provést kontrolu konfigurace HA. Pro novou desku použít
+hotspot a [postup instalace](../README.cs.md#sestavení-a-nastavení).
+Tato dokumentace používá výchozí ukázkové hodnoty; přístupové údaje vyplňte
+pro vlastní instalaci.
 
 Kořen témat je `wifi2mqtt`, společný se světýlky a IR remote. SOLO používá vlastní
 větev `wifi2mqtt/termostat-solo`; `wifi2mqtt/state` a `wifi2mqtt/trigger` patří IR remote.
@@ -41,7 +42,7 @@ nemění větev MQTT ani klientské ID; konfiguraci HA není kvůli názvu třeb
 
 | Téma | Obsah |
 |---|---|
-| `wifi2mqtt/termostat-solo/state` | JSON každých 5 s / změna závady; QoS1, bez retain |
+| `wifi2mqtt/termostat-solo/state` | JSON při změně 0,2 °C, nejdéle po 60 s / změna závady; QoS1, bez retain |
 | `wifi2mqtt/termostat-solo/event` | snímek při změně závad, bez retain |
 | `wifi2mqtt/termostat-solo/availability` | retained `online`, LWT `offline` |
 | `wifi2mqtt/termostat-solo/ack` | sequence potvrzené z HA; bez retain |
@@ -52,7 +53,7 @@ další desky od 0.7.0 dostávají vlastní ID a větev témat automaticky a lze
 
 Balíček vytváří vstup, výstup, průměr, min, max, diferenci, diagnostickou entitu
 s JSON atributy, indikaci požadavku oběhu, povoleného výstupu, závad a spojení.
-Hodnoty bez nové zprávy po 20 s expirují. Chybné čidlo je nedostupné, žádná
+Při výchozím intervalu hodnoty bez nové zprávy po 190 s expirují. Chybné čidlo je nedostupné, žádná
 teplotní entita nedostane náhradní nulu. U diference není `device_class:
 temperature`, protože jde o rozdíl a nikoliv absolutní teplotu.
 

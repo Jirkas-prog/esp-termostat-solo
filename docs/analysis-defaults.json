@@ -31,6 +31,20 @@
     "refill_min_decline_pct_min": 0.5,
     "forecast_max_min": 30.0,
     "high_temp_c": 85.0,
-    "rise_warn_c_min": 1.0
+    "rise_warn_c_min": 1.0,
+    "thermal_trend_s": 180.0,
+    "thermal_hold_s": 60.0,
+    "refuel_enabled": 0.0,
+    "refuel_hot_c": 45.0,
+    "refuel_ready_c": 40.0,
+    "refuel_urgent_c": 33.0,
+    "refuel_delta_c": 3.0,
+    "refuel_fall_c_min": 0.05,
+    "refuel_smooth_s": 600.0,
+    "refuel_history_s": 900.0,
+    "refuel_hold_s": 120.0,
+    "refuel_recover_c_min": 0.2,
+    "refuel_hysteresis_c": 2.0,
+    "refuel_gap_s": 30.0
   }
 }
