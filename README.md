@@ -1,12 +1,12 @@
-# ESP Termostat Solo
+# ESP Thermostat Solo
 
-[Česky](README.cs.md) · [Project catalog](https://github.com/Jirkas-prog/Jirkas-prog/blob/main/catalog.md)
+[Project catalog](https://github.com/Jirkas-prog/Jirkas-prog/blob/main/catalog.md) · [Home Assistant and MQTT](home-assistant/README.md) · [Changelog](CHANGELOG.md)
 
 Source version **0.8.8** for the original LILYGO / TTGO T-Display (ESP32, ST7789 135 × 240). One controller reads two DS18B20 probes, displays inlet/outlet temperatures and their difference, and offers a local web interface and MQTT Discovery. Relay output is optional and defaults to **none** (simulation).
 
 ![Web interface with synthetic measurements](docs/previews/overview-en.png)
 
-This is independent of the [two-controller ESP Termostat](https://github.com/Jirkas-prog/esp-termostat). Do not use its topology, configuration or pin assignment. Solo uses GPIO27 and GPIO26 for probes; GPIO25/GPIO33 are reserved for the optional output. Follow the [wiring diagram](docs/ZAPOJENI.svg) and [wiring notes](docs/ZAPOJENI.md). The T-Display S3 needs a different port.
+This is independent of the [two-controller ESP Thermostat](https://github.com/Jirkas-prog/esp-thermostat). Do not use its topology, configuration or pin assignment. Solo uses GPIO27 and GPIO26 for probes; GPIO25/GPIO33 are reserved for the optional output. Follow the [wiring diagram](docs/ZAPOJENI.svg) and [wiring notes](docs/ZAPOJENI.md). The T-Display S3 needs a different port.
 
 <a id="sestavení-a-nastavení"></a>
 ## Build and setup
@@ -51,4 +51,4 @@ Rollback does not roll back NVS. Merely loading an old analysis format does not 
 
 [VALIDATION.md](VALIDATION.md) reports build, host/browser simulation and memory limits. No board, live HA installation or household data was used in this validation. Firmware is experimental and does not replace heating-system protection. There is no project-wide licence declaration for the original code; existing third-party notices are in [NOTICE.md](NOTICE.md).
 
-[Profile](https://github.com/Jirkas-prog) · [ESP32 projects](https://github.com/Jirkas-prog/Jirkas-prog/blob/main/esp32.md) · [Redundant thermostat](https://github.com/Jirkas-prog/esp-termostat)
+[Profile](https://github.com/Jirkas-prog) · [ESP32 projects](https://github.com/Jirkas-prog/Jirkas-prog/blob/main/esp32.md) · [Redundant thermostat](https://github.com/Jirkas-prog/esp-thermostat)

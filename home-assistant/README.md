@@ -1,97 +1,113 @@
-# Home Assistant — SOLO přes Wi-Fi/MQTT
+# ESP Thermostat Solo with Home Assistant over Wi-Fi and MQTT
 
-Od 0.8 lze v MQTT nastavení zapnout textový senzor **Ověřovací PIN**.
-Jeho retained hodnota je v `wifi2mqtt/termostat-solo/access`, klíč
-`verification_pin`. Vypnutí odstraní tuto zprávu i Discovery definici.
-Teploty se výchozím nastavením posílají při změně 0,2 °C, nejdéle po 60 s.
+## MQTT Discovery
 
-Od 0.7.0 je výchozí **MQTT Discovery**: jedno zařízení **Termostat ter01** s 24
-entitami, s povoleným PINem od 0.8.0 má 25 entit. HA musí používat stejný broker a zapnuté Discovery se stejným prefixem.
-Webové **Nastavení → MQTT a Home Assistant** obsahuje přístupy, téma, jméno i
-Discovery. Viz [síťová dokumentace](../README.cs.md#sestavení-a-nastavení).
+Since 0.7.0, **MQTT Discovery** has been enabled by default. Home Assistant (HA)
+shows one device named **Termostat ter01** with 24 entities, or 25 entities when
+the optional verification PIN is enabled in 0.8.0 or later. Set HA to use the same
+broker and enable Discovery with the same prefix. In the web interface, open
+**Settings → MQTT and Home Assistant** to configure credentials, topic, name and
+Discovery. See the [network setup guide](../README.md#build-and-setup).
 
-Dříve se publikovala pouze telemetrie, proto se při funkčním spojení nemuselo
-objevit zařízení v registru HA. Pro explicitní potvrzování doručení z HA je
-samostatný package [ack.yaml](ack.yaml). Bez něj zůstává bit 64 a ha_delivery=false.
-Discovery potvrzení nesimuluje. Stejnou ACK automatizaci neinstalovat dvakrát.
+Starting with 0.8, you can enable the **Ověřovací PIN** (verification PIN) text
+sensor in MQTT settings. Its retained value is published to
+`wifi2mqtt/termostat-solo/access` under `verification_pin`. Disabling the sensor
+removes the retained message and the Discovery definition. By default, the device
+publishes temperatures after a 0.2 °C change or after 60 seconds, whichever
+comes first.
 
-## Původní ruční integrace — alternativa při vypnutém Discovery
+Earlier versions published telemetry alone, so even a working connection might
+leave the HA device registry empty. For explicit delivery acknowledgements from
+HA, install the separate [ack.yaml](ack.yaml) package. Without it, fault bit 64
+remains set and `ha_delivery=false`. Discovery does not generate acknowledgements.
+Install the ACK automation only once.
 
+## Manual integration with Discovery disabled
 
-Ruční YAML používá expiraci 190 s pro výchozí maximum přenosu 60 s. Při změně
-maxima upravit i `expire_after` a `off_delay` na `3× maximum + 10 s`; Discovery
-to aktualizuje automaticky.
+The original YAML package uses an expiry of 190 seconds for the default maximum
+transmission interval of 60 seconds. If you change the maximum, set both
+`expire_after` and `off_delay` to `3 × maximum + 10 s`. Discovery updates these
+automatically.
 
-Balíček `termostat_solo.yaml` vložit do `packages/` a sloučit s existujícím
-nastavením balíčků. Nevytvářet druhý klíč `homeassistant`:
+Copy `termostat_solo.yaml` to `packages/` and merge the following with your
+existing package configuration. Keep only one `homeassistant` key.
 
 ```yaml
 homeassistant:
   packages: !include_dir_named packages
 ```
 
-Před restartem provést kontrolu konfigurace HA. Pro novou desku použít
-hotspot a [postup instalace](../README.cs.md#sestavení-a-nastavení).
-Tato dokumentace používá výchozí ukázkové hodnoty; přístupové údaje vyplňte
-pro vlastní instalaci.
+Check the HA configuration before restarting. For a new board, use the hotspot
+and follow the [installation steps](../README.md#build-and-setup). The examples use
+default values. Supply the credentials for your own installation.
 
-Kořen témat je `wifi2mqtt`, společný se světýlky a IR remote. SOLO používá vlastní
-větev `wifi2mqtt/termostat-solo`; `wifi2mqtt/state` a `wifi2mqtt/trigger` patří IR remote.
-Lokální web je od 0.3.0 na `http://ter01.local/`. Změna hostname přes web
-nemění větev MQTT ani klientské ID; konfiguraci HA není kvůli názvu třeba měnit.
+## MQTT topics
 
-| Téma | Obsah |
+Solo shares the `wifi2mqtt` topic root with the lights and IR remote. It has its
+own `wifi2mqtt/termostat-solo` branch. The IR remote uses `wifi2mqtt/state` and
+`wifi2mqtt/trigger`. Since 0.3.0, the local web interface has been available at
+`http://ter01.local/`. Renaming the host in the web interface keeps the MQTT
+branch and client ID unchanged, so HA needs no corresponding name change.
+
+| Topic | Payload |
 |---|---|
-| `wifi2mqtt/termostat-solo/state` | JSON při změně 0,2 °C, nejdéle po 60 s / změna závady; QoS1, bez retain |
-| `wifi2mqtt/termostat-solo/event` | snímek při změně závad, bez retain |
-| `wifi2mqtt/termostat-solo/availability` | retained `online`, LWT `offline` |
-| `wifi2mqtt/termostat-solo/ack` | sequence potvrzené z HA; bez retain |
+| `wifi2mqtt/termostat-solo/state` | JSON after a 0.2 °C change, at least every 60 s or on a fault change. QoS 1, no retain. |
+| `wifi2mqtt/termostat-solo/event` | Snapshot on fault changes, no retain |
+| `wifi2mqtt/termostat-solo/availability` | Retained `online`, last will (LWT) of `offline` |
+| `wifi2mqtt/termostat-solo/ack` | Sequence number acknowledged by HA, no retain |
 
-Témata, ID entit a MQTT klient `kamna-termostat-solo` jsou odlišné od původního
-redundantního projektu. Jeden takový klient může být připojen pouze jednou;
-další desky od 0.7.0 dostávají vlastní ID a větev témat automaticky a lze je upravit ve webu.
+The topics, entity IDs and MQTT client ID `kamna-termostat-solo` are distinct from
+those in the redundant thermostat project. Only one connection can use a given
+client ID at a time. Since 0.7.0, additional boards receive their own IDs and topic
+branches automatically. You can edit these in the web interface.
 
-Balíček vytváří vstup, výstup, průměr, min, max, diferenci, diagnostickou entitu
-s JSON atributy, indikaci požadavku oběhu, povoleného výstupu, závad a spojení.
-Při výchozím intervalu hodnoty bez nové zprávy po 190 s expirují. Chybné čidlo je nedostupné, žádná
-teplotní entita nedostane náhradní nulu. U diference není `device_class:
-temperature`, protože jde o rozdíl a nikoliv absolutní teplotu.
+## Entities and readings
 
-`pump_request=true` v režimu `none` znamená **simulovaný požadavek**.
-`output_enabled=false`, `active_relay_mode=none`, `command_sent=null` zůstávají
-explicitní. `command_sent=true` u aktivního výstupu nedokazuje skutečný chod
-čerpadla. Požadovaný uložený typ je zvlášť v `settings.relay_mode`; skutečně
-používaný typ je `active_relay_mode`, protože změna vyžaduje restart.
+The package provides inlet, outlet, average, minimum, maximum and difference
+readings, a diagnostic entity with JSON attributes, and indicators for circulation
+requests, output enablement, faults and connectivity. With the default interval,
+values expire after 190 seconds without a new message. A faulty sensor becomes
+unavailable. The integration never substitutes zero for a missing temperature.
+The difference entity omits `device_class: temperature` because it represents a
+difference between temperatures.
 
-Všechny teploty jsou v °C, `difference=outlet−inlet`. Agregace vyžadují obě
-platná čidla a vznikají až po aplikaci individuálních kalibrací. `sensor1/2`
-obsahují platnost, raw teplotu, kalibraci a stáří. `manual_remaining_s` ukazuje
-zbytek ručního požadavku. Parametry, počítadla a maska závad jsou v diagnostice.
+In `none` mode, `pump_request=true` indicates a **simulated request**. The report
+explicitly includes `output_enabled=false`, `active_relay_mode=none` and
+`command_sent=null`. Even with an active output, `command_sent=true` cannot
+confirm that the pump is running. The saved selection is `settings.relay_mode`.
+The actual output type is `active_relay_mode` because changes require a restart.
 
-ACK automatizace potvrzuje doručení do HA; bez ní bude hlášen bit 64 závady,
-i když broker připojení přijal. To může znamenat problém AP, brokeru, HA nebo
-ACK automatizace — samo o sobě to neurčuje vadné rádio. Závada komunikace
-neovlivňuje místní spínací logiku. Zprávy state/event/ack nikdo nesmí měnit
-na retained; stará hodnota není důkaz živosti.
+All temperatures use °C and `difference=outlet−inlet`. Aggregates require two
+valid readings and use the individually calibrated values. The `sensor1` and
+`sensor2` records hold validity, raw temperature, calibration and age.
+`manual_remaining_s` shows how much time remains on a manual request. Diagnostics
+include parameters, counters and the fault mask.
 
-Nastavení a ruční ON jsou v této verzi přes LCD/TTP224 nebo USB, síťové řízení
-čerpadla není součástí balíčku. Wi-Fi cesta slouží k telemetrii a dohledu.
-Změny masky a nedostupnost se zapisují do Logbooku, teploty může uchovávat
-Recorder. Zkontrolovat, že entity nejsou vyloučené. Offline čítač v RAM není
-úplný trvalý deník a při restartu se vynuluje.
+Since 0.4.0, `inlet` and `outlet` follow the outlet probe assignment in the web
+interface. The physical sensors `sensor1` and `sensor2` still correspond to GPIO27
+and GPIO26. Along with calibration, validity and faults, they now include a
+calibrated `temperature` and a `role`. Existing HA entity IDs remain unchanged.
+Fault names refer to the physical probe numbers.
 
-Podklady: [MQTT sensor](https://www.home-assistant.io/integrations/sensor.mqtt/)
-a [MQTT binary sensor](https://www.home-assistant.io/integrations/binary_sensor.mqtt/).
+Since 0.2.0, the JSON also includes `settings.display_*` and `display`. These
+describe the selected temperature, night mode, diagnostics, time validity, local
+minute of the day, LCD driver status and brightness setting. The existing
+diagnostic entity receives the entire JSON object, so no additional entity or
+MQTT topic is needed.
 
+## Delivery and logging
 
-Od SOLO 0.2.0 obsahuje JSON také `settings.display_*` a `display`: zvolenou
-teplotu, noční režim, diagnostiku, platnost času, místní minutu dne, stav LCD
-ovladače a nastavený jas. Současná diagnostická entita přebírá celý JSON,
-takže změna nevyžaduje další entity ani jiné MQTT téma.
+The ACK automation confirms delivery to HA. Without it the device reports fault
+bit 64 even when the broker accepts the connection. Check the access point,
+broker, HA and ACK automation before diagnosing a radio fault. Communication
+failures do not affect local switching. Keep retain disabled for state, event
+and ACK messages. An old value cannot establish that the device is online.
 
+This version provides settings and manual ON via the LCD/TTP224 or USB. The
+package uses Wi-Fi for telemetry and monitoring and provides no remote pump
+control. Logbook records fault mask changes and loss of availability. Recorder
+can keep temperatures, so check that the entities are included. The offline
+counter in RAM resets on restart and cannot serve as a complete permanent log.
 
-Od 0.4.0 odpovídají `inlet`/`outlet` přiřazení výstupní sondy ve webu;
-`difference` je výstup minus vstup. `sensor1`/`sensor2` nadále označují fyzická
-čidla GPIO27/26 včetně kalibrace, platnosti a závady; obsahují navíc kalibrovanou
-`temperature` a `role`. ID existujících HA entit se nemění, názvy závad jsou
-upravené na čísla fyzických sond.
+See the Home Assistant documentation for [MQTT sensors](https://www.home-assistant.io/integrations/sensor.mqtt/)
+and [MQTT binary sensors](https://www.home-assistant.io/integrations/binary_sensor.mqtt/).
